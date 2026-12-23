@@ -46,3 +46,14 @@ test("an unchanged quarter hour gives identical output", async () => {
 });
 test("nothing at all", async () => { const { watch } = await build({}, NOW, world({ down: true }), quiet); assert.equal(watch.t, null); assert.equal(watch.tAt, null); assert.deepEqual(watch.games, []); });
 test("period text", () => { const p = (d, st = "in") => readGame(ev("1", "2026-12-24T00:30Z", "CHI", "GB", st, "1", "2", d), "chi", 5).p; assert.equal(p("3:24 - 3rd"), "3rd"); assert.equal(p("Top 7th"), "Top 7th"); assert.equal(p("Postponed", "post"), "Postponed"); });
+test("ESPN's next game skipping tonight's", async () => {
+  const lal = ev("9", "2027-01-03T01:00Z", "CHI", "LAL"), wrong = { ...next, "nba/teams/chi": lal }, w = world({ next: wrong, board: [bulls] });
+  const fresh = await build({}, NOW, w, quiet); assert.equal(fresh.watch.games[0].o, "MIA");
+  const early = await build({}, NOW - 2 * 86400, world({ next }), quiet), kept = await build(early.state, NOW - 86400, w, quiet); assert.equal(kept.watch.games[0].o, "MIA");
+  const healed = await build({ games: { Bulls: readGame(lal, "chi", NOW) } }, NOW, world({ next }), quiet); assert.equal(healed.watch.games[0].o, "MIA");
+});
+test("a postponed game gives way to the next one", async () => {
+  const a = await build({}, NOW, world({ next }), quiet), off = ev("1", "2026-12-24T00:30Z", "MIA", "CHI", "post", "0", "0", "Postponed");
+  const b = await build(a.state, NOW + 900, world({ next: { ...next, "nba/teams/chi": ev("9", "2026-12-26T01:00Z", "CHI", "NY") }, board: [off] }), quiet);
+  assert.deepEqual(b.watch.games.map(g => g.o), ["GB", "NY"]);
+});

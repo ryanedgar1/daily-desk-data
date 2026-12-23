@@ -30,16 +30,25 @@ export const readGame = (e, team, now) => {
 };
 
 const isOn = (g, now) => !!g && g.s <= now && now - g.s < RECENT;
-const withScore = async (g, league, team, now, get) => {
-  const day = dayIn(g.s, "America/New_York").replace(/\D/g, "");
-  const e = (await get(ESPN + league + "/scoreboard?dates=" + day)).events?.find(x => String(x.id) === g.id);
-  return readGame(e, team, now) ?? g;
+const board = async (league, at, get) => (await get(ESPN + league + "/scoreboard?dates=" + dayIn(at, "America/New_York").replace(/\D/g, ""))).events ?? [];
+const onBoard = async (g, league, team, now, get) => readGame((await board(league, g.s, get)).find(x => String(x.id) === g.id), team, now);
+const isOff = g => g.st === "post" && !g.done;   // postponed or cancelled
+
+// ESPN's "next game" sometimes skips one, so today's scoreboard is asked too.
+const gameToday = async (league, team, now, get) => {
+  const all = (await board(league, now, get)).map(e => readGame(e, team, now)).filter(g => g && !isOff(g) && g.s > now - RECENT).sort((a, b) => a.s - b.s);
+  return all.find(g => !g.done) ?? all.at(-1) ?? null;
 };
+
 // A game that has started is asked for its score until it has ended. Else the team's next game.
 const gameOf = async (old, [, league, team], now, get) => {
-  if (isOn(old, now)) { const g = old.done ? old : await withScore(old, league, team, now, get); if (g.st !== "post" || g.done) return g; }
-  const next = readGame((await get(ESPN + league + "/teams/" + team)).team?.nextEvent?.[0], team, now);
-  return isOn(next, now) ? withScore(next, league, team, now, get) : next;
+  if (isOn(old, now)) { const g = old.done ? old : await onBoard(old, league, team, now, get) ?? old; if (!isOff(g)) return g; }
+  let next = readGame((await get(ESPN + league + "/teams/" + team)).team?.nextEvent?.[0], team, now);
+  // A later game replaces an upcoming one only when the scoreboard no longer has that one.
+  if (old && old.s > now && !(next?.s <= old.s)) { const g = await onBoard(old, league, team, now, get); if (g && !isOff(g)) next = g; }
+  const today = await gameToday(league, team, now, get).catch(() => null);
+  if (today && !(next?.s <= today.s)) next = today;
+  return isOn(next, now) ? await onBoard(next, league, team, now, get) ?? next : next;
 };
 
 // state holds the last good answer for every source, so a failure keeps it.
